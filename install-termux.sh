@@ -9,6 +9,14 @@ echo "== Browser Panel (Termux) =="
 pkg update -y || true
 pkg install -y git python curl
 pkg install -y x11-repo
+# Some mirrors do not carry chromium; use the official Termux x11 repo.
+cat > "$PREFIX/etc/apt/sources.list.d/x11.sources" <<'SOURCES'
+Types: deb
+URIs: https://packages.termux.dev/apt/termux-x11
+Suites: x11
+Components: main
+SOURCES
+rm -f "$PREFIX/etc/apt/sources.list.d/x11.list"
 pkg update -y || true
 if ! pkg install -y chromium; then
   echo
