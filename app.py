@@ -2110,7 +2110,6 @@ def panel_keyboard(store, manager):
         [rbtn("🟢 Start", "success"), rbtn("🔴 Stop", "danger"),
          rbtn("🟠 Restart", "primary")],
         [rbtn("⚪ Logs", "primary"), rbtn("🏠 Panel", "success")],
-        [rbtn("🎬 Video Tutorial", "success")],
     ]
 
 
@@ -2135,7 +2134,6 @@ PANEL_LABELS = {
     "restart": "browser_restart",
     "logs": "logs",
     "panel": "status",
-    "video tutorial": "video",
 }
 
 
@@ -2550,12 +2548,6 @@ class Bot:
         try:
             if data == "status":
                 await self.show_panel(chat_id)
-            elif data == "video":
-                url = store.config.get("video_channel_url") or "https://t.me/cloudflaretuto"
-                await self.tg.send(
-                    chat_id,
-                    "🎬 Tutorial videos yaha dekho:\n" + url,
-                    [[{"text": "🎬 Video Dekho", "url": url}]])
             elif data == "browser_start":
                 await manager.start_browser()
                 await self.show_panel(chat_id, "Browser started.")
@@ -2633,13 +2625,21 @@ class Bot:
                     chat_id, "Send the target URL for Smart Suggestion.")
             elif data == "cf_connect":
                 self.awaiting = ("cf_token", {})
+                url = store.config.get("video_channel_url") or "https://t.me/cloudflaretuto"
                 await self.tg.send(
                     chat_id,
-                    "Send a Cloudflare API token with ONLY these permissions:\n"
-                    "Account > Cloudflare Tunnel > Edit\n"
-                    "Zone > DNS > Edit\n"
-                    "Create it at dash.cloudflare.com > My Profile > "
-                    "API Tokens. It is stored only on this machine.")
+                    "☁️ Cloudflare Connect\n\n"
+                    "🎬 Pehle video dekh lo: " + url + "\n\n"
+                    "Steps:\n"
+                    "1. dash.cloudflare.com kholo, login karo\n"
+                    "2. Profile > My Profile > API Tokens\n"
+                    "3. Create Token > Create Custom Token\n"
+                    "4. Sirf ye 2 permission jodo:\n"
+                    "   • Account > Cloudflare Tunnel > Edit\n"
+                    "   • Zone > DNS > Edit\n"
+                    "5. Token banao, copy karke yahi bhejo\n\n"
+                    "Token sirf is machine par store hoga.",
+                    [[{"text": "🎬 Video Dekho", "url": url}]])
             elif data == "cf_disconnect":
                 await cloudflare_disconnect(store)
                 await self.show_panel(
