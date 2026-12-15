@@ -2181,6 +2181,7 @@ class Bot:
             f"CPU: {cpu}% ({psutil.cpu_count()} cores)\n"
             f"Local API: http://localhost:{self.store.config['api_port']}\n"
             f"Public URL: {public}\n"
+            f"Base URL: {self.store.config.get('public_url') or 'http://localhost:' + str(self.store.config['api_port'])}\n"
             f"Requests today: {self.store.state.get('requests_today', 0)}\n"
             f"Maintenance: {'ON' if self.store.config.get('maintenance') else 'OFF'}"
         )
@@ -2600,7 +2601,13 @@ class Bot:
                 await self.show_panel(chat_id, f"Max sessions set to {qty}.")
             elif data == "keys":
                 rows = [[btn("Create API key", "key_create")]]
-                lines = ["API keys:"]
+                base = (store.config.get("public_url")
+                        or f"http://localhost:{store.config['api_port']}")
+                lines = [f"🌐 Base URL: {base}",
+                         "Browser: POST /sessions (header X-API-Key)",
+                         "Page: POST /api/run",
+                         "",
+                         "API keys:"]
                 for rec in store.keys:
                     if rec.get("revoked"):
                         continue
