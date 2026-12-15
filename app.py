@@ -1999,6 +1999,22 @@ def make_api(store, manager):
 # --------------------------------------------------------------------------- #
 # Telegram bot (admin only — everyone else gets complete silence)
 # --------------------------------------------------------------------------- #
+def _has_style(obj):
+    if isinstance(obj, dict):
+        return "style" in obj or any(_has_style(v) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_has_style(v) for v in obj)
+    return False
+
+
+def _strip_style(obj):
+    if isinstance(obj, dict):
+        return {k: _strip_style(v) for k, v in obj.items() if k != "style"}
+    if isinstance(obj, list):
+        return [_strip_style(v) for v in obj]
+    return obj
+
+
 class Telegram:
     def __init__(self, token, http=None):
         self.token = token
@@ -2025,11 +2041,26 @@ class Telegram:
                 return await r.json()
         async with http.post(f"{self.base}/{method}", json=payload or {},
                              timeout=aiohttp.ClientTimeout(total=70)) as r:
-            return await r.json()
+            result = await r.json()
+        # Older Telegram clients/servers may reject the button "style"
+        # field; never let colours break the panel — retry without it.
+        if (isinstance(result, dict) and not result.get("ok")
+                and payload and _has_style(payload)):
+            stripped = _strip_style(payload)
+            async with http.post(f"{self.base}/{method}", json=stripped,
+                                 timeout=aiohttp.ClientTimeout(total=70)) as r:
+                return await r.json()
+        return result
 
-    async def send(self, chat_id, text, keyboard=None):
+    async def send(self, chat_id, text, keyboard=None, reply_keyboard=None):
         payload = {"chat_id": chat_id, "text": text}
-        if keyboard:
+        if reply_keyboard:
+            payload["reply_markup"] = {
+                "keyboard": reply_keyboard,
+                "resize_keyboard": True,
+                "is_persistent": True,
+            }
+        elif keyboard:
             payload["reply_markup"] = {"inline_keyboard": keyboard}
         return await self.call("sendMessage", payload)
 
@@ -2047,27 +2078,73 @@ def btn(text, data):
     return {"text": text, "callback_data": data}
 
 
+def rbtn(text, style=None):
+    """Reply-markup button; style is primary/success/danger where the
+    Telegram client supports coloured buttons (fallback strips it)."""
+    button = {"text": text}
+    if style:
+        button["style"] = style
+    return button
+
+
 def panel_keyboard(store, manager):
+    """Persistent reply keyboard, most-used actions on top rows,
+    less-used below. Tapping sends the label as a message, which
+    handle_text routes to the same handlers as the old inline buttons."""
     maint = "ON" if store.config.get("maintenance") else "OFF"
-    cf = "Disconnect Cloudflare" if store.config.get("public_url") \
-        else "Connect Cloudflare"
-    cf_data = "cf_disconnect" if store.config.get("public_url") else "cf_connect"
+    if store.config.get("public_url"):
+        cf = rbtn("🔴 Disconnect Cloudflare", "danger")
+    else:
+        cf = rbtn("🔵 Connect Cloudflare", "primary")
     return [
-        [btn("Status", "status"), btn("Sessions", "sessions")],
-        [btn("Start browser", "browser_start"),
-         btn("Stop browser", "browser_stop"),
-         btn("Restart", "browser_restart")],
-        [btn("Quantity (max sessions)", "quantity"),
-         btn("API keys", "keys")],
-        [btn("Test page", "test"), btn("RAM Check", "ramcheck")],
-        [btn("Smart Suggestion", "smart")],
-        [btn("Cookies", "cookies"), btn("Device", "device"),
-         btn("Proxies", "proxies")],
-        [btn(cf, cf_data), btn(f"Maintenance: {maint}", "maintenance")],
-        [btn("Usage report", "usage"),
-         btn("Speed & queue", "speed")],
-        [btn("Logs", "logs")],
+        [rbtn("🟢 Status", "success"), rbtn("🔵 Sessions", "primary")],
+        [rbtn("🟣 API Keys", "primary"), rbtn("🟠 Test", "success")],
+        [rbtn("🟡 RAM Check", "primary"),
+         rbtn("🟣 Smart Suggestion", "primary")],
+        [rbtn("🟠 Quantity", "primary"), rbtn("🔵 Proxies", "primary")],
+        [rbtn("🟤 Cookies", "primary"), rbtn("🟢 Device", "success")],
+        [cf, rbtn("🟡 Usage", "primary")],
+        [rbtn("🟠 Speed & Queue", "primary"),
+         rbtn(f"🟡 Maintenance: {maint}",
+              "danger" if maint == "ON" else "primary")],
+        [rbtn("🟢 Start", "success"), rbtn("🔴 Stop", "danger"),
+         rbtn("🟠 Restart", "primary")],
+        [rbtn("⚪ Logs", "primary"), rbtn("🏠 Panel", "success")],
     ]
+
+
+# Reply-button label (emoji stripped) -> old inline callback data.
+PANEL_LABELS = {
+    "status": "status",
+    "sessions": "sessions",
+    "api keys": "keys",
+    "test": "test",
+    "ram check": "ramcheck",
+    "smart suggestion": "smart",
+    "quantity": "quantity",
+    "proxies": "proxies",
+    "cookies": "cookies",
+    "device": "device",
+    "connect cloudflare": "cf_connect",
+    "disconnect cloudflare": "cf_disconnect",
+    "usage": "usage",
+    "speed & queue": "speed",
+    "start": "browser_start",
+    "stop": "browser_stop",
+    "restart": "browser_restart",
+    "logs": "logs",
+    "panel": "status",
+}
+
+
+def panel_action_for_label(text):
+    """Map a tapped reply-button label to a panel action, or None."""
+    cleaned = "".join(ch for ch in text
+                      if ch.isalnum() or ch in " &:\u00a0")
+    cleaned = " ".join(cleaned.split()).strip().lower()
+    if cleaned.startswith("maintenance"):
+        return "maintenance"
+    return PANEL_LABELS.get(cleaned)
 
 
 class Bot:
@@ -2109,8 +2186,9 @@ class Bot:
         )
 
     async def show_panel(self, chat_id, text=None):
-        await self.tg.send(chat_id, text or self.status_text(),
-                           panel_keyboard(self.store, self.manager))
+        await self.tg.send(
+            chat_id, text or self.status_text(),
+            reply_keyboard=panel_keyboard(self.store, self.manager))
 
     async def send_alert(self, text):
         admin = int(self.store.config.get("admin_id") or 0)
@@ -2280,6 +2358,13 @@ class Bot:
         return True
 
     async def handle_text(self, chat_id, text):
+        # Reply-keyboard taps arrive as plain messages with the button
+        # label; route them (also cancels any half-finished input flow).
+        action = panel_action_for_label(text)
+        if action or text in ("/start", "/panel"):
+            self.awaiting = None
+            await self.handle_callback(chat_id, action or "status")
+            return
         if self.awaiting:
             kind, data = self.awaiting
             self.awaiting = None

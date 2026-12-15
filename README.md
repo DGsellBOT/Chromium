@@ -25,6 +25,11 @@ Then open your bot in Telegram and send `/start`.
 
 ## Admin panel (Telegram buttons)
 
+The panel is a persistent, colourful reply keyboard under the message
+box (most-used actions on the top rows, less-used below; `/start` or
+`/panel` shows it). Sub-menus still use inline buttons where picking
+one item from a list is needed.
+
 - **Status** — browser on/off, sessions active/max, pool ready, RAM
   total/free, CPU, local API address, public URL, requests today.
 - **Start / Stop / Restart browser.**
