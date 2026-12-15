@@ -2024,7 +2024,7 @@ class Telegram:
 
     async def _session(self):
         if self.http is None:
-            self.http = aiohttp.ClientSession()
+            self.http = aiohttp.ClientSession(trust_env=True)
         return self.http
 
     async def call(self, method, payload=None, files=None):
@@ -2110,6 +2110,7 @@ def panel_keyboard(store, manager):
         [rbtn("🟢 Start", "success"), rbtn("🔴 Stop", "danger"),
          rbtn("🟠 Restart", "primary")],
         [rbtn("⚪ Logs", "primary"), rbtn("🏠 Panel", "success")],
+        [rbtn("🎬 Video Tutorial", "success")],
     ]
 
 
@@ -2134,6 +2135,7 @@ PANEL_LABELS = {
     "restart": "browser_restart",
     "logs": "logs",
     "panel": "status",
+    "video tutorial": "video",
 }
 
 
@@ -2548,6 +2550,12 @@ class Bot:
         try:
             if data == "status":
                 await self.show_panel(chat_id)
+            elif data == "video":
+                url = store.config.get("video_channel_url") or "https://t.me/cloudflaretuto"
+                await self.tg.send(
+                    chat_id,
+                    "🎬 Tutorial videos yaha dekho:\n" + url,
+                    [[{"text": "🎬 Video Dekho", "url": url}]])
             elif data == "browser_start":
                 await manager.start_browser()
                 await self.show_panel(chat_id, "Browser started.")
