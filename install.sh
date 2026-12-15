@@ -29,12 +29,12 @@ echo "Python dependencies installed."
 
 # 2. chrome-headless-shell (Chrome for Testing)
 if [ "$IS_TERMUX" = "1" ]; then
-  if ! command -v chromium >/dev/null; then
-    echo "Chromium not found. Run: pkg install x11-repo && pkg install chromium"
+  if ! command -v chromium >/dev/null && ! command -v chromium-browser >/dev/null; then
+    echo "Chromium not found. Run: pkg install x11-repo tur-repo && pkg update && pkg install chromium"
     echo "Then run install.sh again."
     exit 1
   fi
-  echo "Using Termux chromium: $(command -v chromium)"
+  echo "Using Termux chromium: $(command -v chromium-browser || command -v chromium)"
 elif [ ! -x chrome/chrome-headless-shell ]; then
   echo "Downloading chrome-headless-shell ..."
   ARCH="$(uname -m)"
@@ -81,7 +81,7 @@ if [ ! -f config.json ]; then
   "api_port": ${API_PORT},
   "max_sessions": ${MAX_SESSIONS},
   "pool_size": $([ "$IS_TERMUX" = "1" ] && echo 1 || echo 2),
-  "chrome_bin": "$([ "$IS_TERMUX" = "1" ] && command -v chromium || echo "")",
+  "chrome_bin": "$([ "$IS_TERMUX" = "1" ] && command -v chromium-browser || command -v chromium || echo "")",
   "idle_timeout": 600,
   "maintenance": false,
   "public_url": "",

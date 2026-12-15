@@ -7,8 +7,9 @@ echo "== Browser Panel (Termux) =="
 
 # 1. Packages
 pkg update -y >/dev/null 2>&1 || true
-pkg install -y git python curl x11-repo >/dev/null
-pkg install -y chromium >/dev/null
+pkg install -y git python curl x11-repo tur-repo >/dev/null
+pkg update -y >/dev/null 2>&1 || true
+pkg install -y chromium
 echo "Packages ready."
 
 # 2. Code (clone or update)
@@ -33,7 +34,7 @@ if [ ! -f config.json ]; then
   read -rp "Your Telegram admin ID (numeric): " ADMIN_ID < /dev/tty
   read -rp "Max Chromium sessions at one time [3]: " MAX_SESSIONS < /dev/tty
   MAX_SESSIONS="${MAX_SESSIONS:-3}"
-  CHROME_PATH="$(command -v chromium)"
+  CHROME_PATH="$(command -v chromium-browser || command -v chromium)"
   umask 077
   cat > config.json <<JSON
 {
