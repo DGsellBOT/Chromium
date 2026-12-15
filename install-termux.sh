@@ -9,8 +9,8 @@ echo "== Browser Panel (Termux) =="
 
 # 1. Packages
 pkg update -y || true
-pkg install -y git python curl
-pkg install -y x11-repo
+pkg install -y git python curl || true
+pkg install -y x11-repo || true
 # Some mirrors do not carry chromium; use the official Termux x11 repo.
 echo "deb https://packages.termux.dev/apt/termux-x11 x11 main" \
   > "$PREFIX/etc/apt/sources.list.d/x11.list"
