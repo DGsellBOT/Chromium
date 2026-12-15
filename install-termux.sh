@@ -26,6 +26,9 @@ mkdir -p "$PREFIX/etc/apt/trusted.gpg.d"
 curl -fsSL -o "$PREFIX/etc/apt/trusted.gpg.d/termux-autobuilds.gpg" \
   https://raw.githubusercontent.com/termux/termux-packages/master/packages/termux-keyring/termux-autobuilds.gpg || true
 pkg update -y || true
+# Old packages from the previous mirror break new dependencies
+# (e.g. ffmpeg needs libssl.so.4); upgrade everything first.
+pkg upgrade -y || true
 if ! pkg install -y chromium; then
   echo
   echo "Chromium package nahi mila. Ye jaankari bhejo:"
