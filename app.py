@@ -2508,7 +2508,7 @@ async def serve():
     runner = web.AppRunner(app)
     await runner.setup()
     port = int(store.config["api_port"])
-    await web.TCPSite(runner, "127.0.0.1", port).start()
+    await web.TCPSite(runner, os.environ.get("BP_HOST", "127.0.0.1"), port).start()
     print(f"Browser Panel API on http://localhost:{port}", flush=True)
     tasks = [asyncio.create_task(manager.reaper()),
              asyncio.create_task(manager.watchdog()),

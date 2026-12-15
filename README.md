@@ -177,3 +177,14 @@ bot asks you for them:
   field on `POST /api/run`. Authenticated proxies work — credentials are
   handled by a local relay and never appear in Chrome's arguments, logs
   or chat.
+
+## Docker (one command)
+
+```bash
+cp .env.example .env   # put BOT_TOKEN and ADMIN_ID inside
+docker compose up -d --build
+```
+
+Then send /start to your Telegram bot. API: http://localhost:8080
+Logs: `docker compose logs -f` · Stop: `docker compose down`
+Data (config, keys, cookies, usage) lives in the `panel-data` volume.

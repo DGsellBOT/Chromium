@@ -1,0 +1,20 @@
+services:
+  browser-panel:
+    build: .
+    container_name: browser-panel
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      BP_BOT_TOKEN: ${BOT_TOKEN}
+      BP_ADMIN_ID: ${ADMIN_ID}
+      BP_MAX_SESSIONS: ${MAX_SESSIONS:-10}
+      BP_POOL_SIZE: ${POOL_SIZE:-2}
+    ports:
+      - "${PORT:-8080}:8080"
+    volumes:
+      - panel-data:/data
+    shm_size: "1gb"
+
+volumes:
+  panel-data:

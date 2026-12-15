@@ -1,0 +1,12 @@
+venv/
+chrome/
+chrome-tmp/
+__pycache__/
+config.json
+keys.json
+state.json
+cookies.json
+proxies.json
+usage.json
+.env
+.git/
