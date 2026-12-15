@@ -2,6 +2,8 @@
 # Browser Panel — one-command Termux (Android) install + run.
 # Usage: curl -fsSL https://raw.githubusercontent.com/DGsellBOT/Chromium/main/install-termux.sh | bash
 set -e
+# Piped via curl | bash: never let apt/dpkg wait on a prompt nobody can see.
+export DEBIAN_FRONTEND=noninteractive
 
 echo "== Browser Panel (Termux) =="
 
@@ -29,7 +31,26 @@ pkg update -y || true
 # Old packages from the previous mirror break new dependencies
 # (e.g. ffmpeg needs libssl.so.4); upgrade everything first.
 pkg upgrade -y || true
+# A previous half-finished install can leave packages unconfigured
+# (seen live 2026-12-15: ffmpeg/pipewire/chromium stuck because the old
+# openssl lacked libssl.so.4). After the upgrade, repair that state
+# before asking for chromium, or dpkg fails the same way again.
+apt-get install -f -y || true
+dpkg --configure -a || true
 if ! pkg install -y chromium; then
+  # One repair-and-retry pass before giving up.
+  apt-get install -f -y || true
+  dpkg --configure -a || true
+  pkg install -y chromium || {
+  echo
+  echo "Chromium package nahi mila. Ye jaankari bhejo:"
+  uname -m
+  apt-cache search chromium || true
+  ls "$PREFIX/etc/apt/sources.list.d/" 2>/dev/null || true
+  exit 1
+  }
+fi
+if false; then
   echo
   echo "Chromium package nahi mila. Ye jaankari bhejo:"
   uname -m
