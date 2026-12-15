@@ -6,10 +6,18 @@ set -e
 echo "== Browser Panel (Termux) =="
 
 # 1. Packages
-pkg update -y >/dev/null 2>&1 || true
-pkg install -y git python curl x11-repo tur-repo >/dev/null
-pkg update -y >/dev/null 2>&1 || true
-pkg install -y chromium
+pkg update -y || true
+pkg install -y git python curl
+pkg install -y x11-repo tur-repo
+pkg update -y || true
+if ! pkg install -y chromium; then
+  echo
+  echo "Chromium package nahi mila. Ye jaankari bhejo:"
+  uname -m
+  apt-cache search chromium || true
+  ls "$PREFIX/etc/apt/sources.list.d/" 2>/dev/null || true
+  exit 1
+fi
 echo "Packages ready."
 
 # 2. Code (clone or update)
