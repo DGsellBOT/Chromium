@@ -188,3 +188,34 @@ docker compose up -d --build
 Then send /start to your Telegram bot. API: http://localhost:8080
 Logs: `docker compose logs -f` · Stop: `docker compose down`
 Data (config, keys, cookies, usage) lives in the `panel-data` volume.
+
+## Lite mode — shared Chromium, isolated users
+
+One Chromium process now serves several users at once. Each API session is
+an isolated browser context inside a shared Chromium: own tabs, own
+cookies/login, own storage, and its own proxy (per-context `proxyServer`;
+authenticated proxies still go through the local relay, so credentials
+never appear in Chrome's arguments or logs). This cuts RAM per session
+without cutting quality or quantity — measured locally with 4 sessions on
+example.com: 433 MB PSS total the old one-browser-per-user way vs 261 MB
+shared (about 108 MB → 65 MB per session).
+
+- **Cap:** `contexts_per_browser` in config (default **5**), changeable in
+  the bot under **Speed & queue → Set contexts per browser**. When a
+  Chromium is full, the next session starts another Chromium. Quantity
+  (max sessions) is unchanged.
+- **Status** in the bot and `GET /health` show browsers + contexts.
+- Lite flags cap disk/media cache and disable extensions, GPU, sync and
+  background networking. `--single-process` is deliberately NOT used.
+- An empty Chromium closes itself after a short grace period (one warm
+  browser is kept while the warm pool is on). If a shared Chromium
+  crashes, its sessions are marked gone, the watchdog replaces the
+  browser, refills the pool and alerts the admin.
+- **Shared-crash caveat:** users sharing one Chromium share its fate — if
+  that process dies, up to `contexts_per_browser` sessions drop together.
+  Lower the cap for more isolation, raise it for more RAM saving.
+- **CDP scoping limit:** the `ws_url` you get is the page-target websocket
+  for your own tab, proxied through the panel. It controls your context's
+  tab; it is not a browser-level connection. CDP itself has no hard
+  per-context permission wall, so treat API keys as trusted — a key holder
+  with raw CDP should be someone you trust with the browser.

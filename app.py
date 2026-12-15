@@ -217,6 +217,7 @@ class Store:
             "low_ram_mb": 512,
             "usage_report_time": "21:30",
             "usage_report_enabled": True,
+            "contexts_per_browser": 5,
         }
         self.config.update(load_json(CONFIG_PATH, {}))
         if not self.config.get("chrome_bin"):
@@ -235,6 +236,9 @@ class Store:
             self.config["max_sessions"] = int(os.environ["BP_MAX_SESSIONS"])
         if os.environ.get("BP_POOL_SIZE"):
             self.config["pool_size"] = int(os.environ["BP_POOL_SIZE"])
+        if os.environ.get("BP_CONTEXTS_PER_BROWSER"):
+            self.config["contexts_per_browser"] = int(
+                os.environ["BP_CONTEXTS_PER_BROWSER"])
         if os.environ.get("BP_QUEUE_TIMEOUT"):
             self.config["queue_timeout"] = float(os.environ["BP_QUEUE_TIMEOUT"])
         self.keys = load_json(KEYS_PATH, [])
@@ -739,28 +743,30 @@ class ProxyAuthRelay:
 # --------------------------------------------------------------------------- #
 # Chromium sessions
 # --------------------------------------------------------------------------- #
-class Session:
-    def __init__(self, manager, owner_key_id=None, pool=False):
-        self.id = uuid.uuid4().hex[:12]
+class Shard:
+    """One shared Chromium process serving several isolated contexts.
+
+    Lite mode: instead of one Chromium per user, up to
+    contexts_per_browser users share one process, each in its own
+    Target browser context (own tabs, cookies, storage and proxy).
+    """
+    _seq = 0
+
+    def __init__(self, manager):
+        Shard._seq += 1
+        self.id = f"browser-{Shard._seq}"
         self.manager = manager
-        self.owner_key_id = owner_key_id
-        self.pool = pool
         self.proc = None
         self.port = free_port()
-        self.profile = tempfile.mkdtemp(prefix="bp-session-")
+        self.profile = tempfile.mkdtemp(prefix="bp-shard-")
+        self.browser_ws = None
+        self.browser_cdp = None
+        self.contexts = set()       # Session objects living here
         self.created = now()
         self.last_used = now()
-        self.page_ws = None
-        self.current_url = "about:blank"
-        self.device = "desktop"
-        self.proxy_id = None
-        self.relay = None
-        self._hold_cdp = None
-        self.handed_at = None
-        self.pool_since = None
-        self._ping_fails = 0
+        self._close_task = None
 
-    async def start(self, proxy=None, device_profile=None):
+    async def start(self):
         chrome = self.manager.store.config["chrome_bin"]
         if not os.path.exists(chrome):
             raise RuntimeError(f"Chrome binary not found at {chrome}. "
@@ -769,26 +775,21 @@ class Session:
             chrome, "--headless", "--disable-gpu", "--no-sandbox",
             "--disable-dev-shm-usage", "--disable-extensions",
             "--mute-audio", "--no-first-run",
+            # lite flags: cap caches, kill background noise (no
+            # --single-process: one hung page must not kill everyone)
+            "--disk-cache-size=67108864",
+            "--media-cache-size=33554432",
+            "--disable-background-networking",
+            "--disable-sync", "--disable-translate",
+            "--disable-default-apps", "--disable-component-update",
+            "--disable-domain-reliability",
+            "--renderer-process-limit=20",
             f"--remote-debugging-port={self.port}",
             "--remote-debugging-address=127.0.0.1",
             f"--user-data-dir={self.profile}",
-            "--window-size=%d,%d" % (
-                (device_profile or {}).get("width", 1280),
-                (device_profile or {}).get("height", 900)),
+            "--window-size=1280,900",
             "about:blank",
         ]
-        if proxy:
-            # authenticated upstream goes through a local relay; Chrome
-            # itself only ever sees 127.0.0.1 with no credentials
-            self.relay = ProxyAuthRelay(proxy)
-            relay_port = await self.relay.start()
-            self.proxy_id = proxy.get("id")
-            args.insert(-1, f"--proxy-server=http://127.0.0.1:{relay_port}")
-        else:
-            env_proxy = os.environ.get("BP_PROXY") or \
-                os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY")
-            if env_proxy:
-                args.insert(-1, f"--proxy-server={env_proxy}")
         if os.environ.get("BP_IGNORE_CERT_ERRORS"):
             args.insert(-1, "--ignore-certificate-errors")
         self.proc = await asyncio.create_subprocess_exec(
@@ -800,17 +801,20 @@ class Session:
                     raise RuntimeError("Chrome exited during startup.")
                 try:
                     async with http.get(
-                            f"http://127.0.0.1:{self.port}/json/list",
+                            f"http://127.0.0.1:{self.port}/json/version",
                             timeout=aiohttp.ClientTimeout(total=2)) as r:
-                        targets = await r.json()
-                    for t in targets:
-                        if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
-                            self.page_ws = t["webSocketDebuggerUrl"]
-                            return self
+                        data = await r.json()
+                    if data.get("webSocketDebuggerUrl"):
+                        self.browser_ws = data["webSocketDebuggerUrl"]
+                        break
                 except Exception:
                     pass
                 await asyncio.sleep(0.2)
-        raise RuntimeError("Chrome did not become ready in time.")
+            else:
+                raise RuntimeError("Chrome did not become ready in time.")
+        self.browser_cdp = CDP(self.browser_ws)
+        await self.browser_cdp.__aenter__()
+        return self
 
     def alive(self):
         return self.proc is not None and self.proc.returncode is None
@@ -830,6 +834,33 @@ class Session:
         except Exception:
             return 0
 
+    def pss(self):
+        """Proportional set size of the process tree (Linux), else None."""
+        if not self.alive():
+            return None
+        try:
+            pids = [self.proc.pid]
+            try:
+                pids += [c.pid for c in
+                         psutil.Process(self.proc.pid).children(recursive=True)]
+            except Exception:
+                pass
+            total = 0
+            found = False
+            for pid in pids:
+                try:
+                    with open(f"/proc/{pid}/smaps_rollup") as f:
+                        for line in f:
+                            if line.startswith("Pss:"):
+                                total += int(line.split()[1]) * 1024
+                                found = True
+                                break
+                except Exception:
+                    pass
+            return total if found else None
+        except Exception:
+            return None
+
     def cpu_percent(self):
         try:
             p = psutil.Process(self.proc.pid)
@@ -844,12 +875,15 @@ class Session:
             return 0.0
 
     async def stop(self):
-        if self._hold_cdp:
+        if self._close_task:
+            self._close_task.cancel()
+            self._close_task = None
+        if self.browser_cdp:
             try:
-                await self._hold_cdp.close()
+                await self.browser_cdp.close()
             except Exception:
                 pass
-            self._hold_cdp = None
+            self.browser_cdp = None
         if self.proc and self.proc.returncode is None:
             try:
                 self.proc.terminate()
@@ -859,11 +893,132 @@ class Session:
                     self.proc.kill()
                 except Exception:
                     pass
+        shutil.rmtree(self.profile, ignore_errors=True)
+
+
+class Session:
+    """One user's isolated browser context inside a shared Shard."""
+
+    def __init__(self, manager, owner_key_id=None, pool=False):
+        self.id = uuid.uuid4().hex[:12]
+        self.manager = manager
+        self.owner_key_id = owner_key_id
+        self.pool = pool
+        self.shard = None
+        self.context_id = None
+        self.target_id = None
+        self.created = now()
+        self.last_used = now()
+        self.page_ws = None
+        self.current_url = "about:blank"
+        self.device = "desktop"
+        self.proxy_id = None
+        self.relay = None
+        self._hold_cdp = None
+        self.handed_at = None
+        self.pool_since = None
+        self._ping_fails = 0
+        self._closed = False
+
+    # backwards-compat views used by watchdog / status code
+    @property
+    def proc(self):
+        return self.shard.proc if self.shard else None
+
+    @property
+    def port(self):
+        return self.shard.port if self.shard else 0
+
+    async def start(self, proxy=None, device_profile=None):
+        proxy_server = None
+        if proxy:
+            # authenticated upstream goes through a local relay; the
+            # context only ever sees 127.0.0.1 with no credentials
+            self.relay = ProxyAuthRelay(proxy)
+            relay_port = await self.relay.start()
+            self.proxy_id = proxy.get("id")
+            proxy_server = f"http://127.0.0.1:{relay_port}"
+        else:
+            env_proxy = os.environ.get("BP_PROXY") or \
+                os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY")
+            if env_proxy:
+                proxy_server = env_proxy
+        self.shard = await self.manager.acquire_shard()
+        self.shard.contexts.add(self)
+        self.shard.last_used = now()
+        try:
+            params = {}
+            if proxy_server:
+                params["proxyServer"] = proxy_server
+                params["proxyBypassList"] = "<-loopback>"
+            ctx = await self.shard.browser_cdp.call(
+                "Target.createBrowserContext", params)
+            self.context_id = ctx["browserContextId"]
+            tgt = await self.shard.browser_cdp.call(
+                "Target.createTarget",
+                {"url": "about:blank", "browserContextId": self.context_id})
+            self.target_id = tgt["targetId"]
+            # find this target's page websocket
+            deadline = time.time() + 10
+            async with aiohttp.ClientSession() as http:
+                while time.time() < deadline:
+                    async with http.get(
+                            f"http://127.0.0.1:{self.shard.port}/json/list",
+                            timeout=aiohttp.ClientTimeout(total=2)) as r:
+                        targets = await r.json()
+                    for t in targets:
+                        if t.get("id") == self.target_id and \
+                                t.get("webSocketDebuggerUrl"):
+                            self.page_ws = t["webSocketDebuggerUrl"]
+                            return self
+                    await asyncio.sleep(0.15)
+            raise RuntimeError("Session tab did not become ready in time.")
+        except Exception:
+            await self.stop()
+            raise
+
+    def alive(self):
+        return (not self._closed and self.shard is not None
+                and self.shard.alive())
+
+    def rss(self):
+        """This session's share of its Chromium's RSS."""
+        if not self.alive():
+            return 0
+        n = max(1, len(self.shard.contexts))
+        return self.shard.rss() // n
+
+    def cpu_percent(self):
+        if not self.alive():
+            return 0.0
+        n = max(1, len(self.shard.contexts))
+        return round(self.shard.cpu_percent() / n, 1)
+
+    async def stop(self):
+        if self._closed:
+            return
+        self._closed = True
+        if self._hold_cdp:
+            try:
+                await self._hold_cdp.close()
+            except Exception:
+                pass
+            self._hold_cdp = None
+        shard = self.shard
+        if shard is not None:
+            shard.contexts.discard(self)
+            shard.last_used = now()
+            if self.context_id and shard.alive() and shard.browser_cdp:
+                try:
+                    await shard.browser_cdp.call(
+                        "Target.disposeBrowserContext",
+                        {"browserContextId": self.context_id}, timeout=5)
+                except Exception:
+                    pass
+            self.manager._maybe_close_shard(shard)
         if self.relay:
             await self.relay.stop()
             self.relay = None
-        self._hold_cdp = None
-        shutil.rmtree(self.profile, ignore_errors=True)
 
 
 class CDP:
@@ -993,6 +1148,8 @@ class SessionManager:
         self.store = store
         self.sessions = {}          # id -> Session (active, user-owned)
         self.pool = []              # warm Session list
+        self.shards = []            # shared Chromium processes (lite mode)
+        self._shard_lock = asyncio.Lock()
         self.browser_on = True
         self._lock = asyncio.Lock()
         self._pool_lock = asyncio.Lock()
@@ -1009,6 +1166,59 @@ class SessionManager:
     @property
     def max_sessions(self):
         return int(self.store.config.get("max_sessions", 10))
+
+    @property
+    def contexts_per_browser(self):
+        return max(1, int(self.store.config.get("contexts_per_browser", 5)))
+
+    def browser_count(self):
+        return len([sh for sh in self.shards if sh.alive()])
+
+    def context_count(self):
+        return sum(len(sh.contexts) for sh in self.shards if sh.alive())
+
+    async def acquire_shard(self):
+        """A shared Chromium with a free context slot, or a new one."""
+        async with self._shard_lock:
+            self.shards = [sh for sh in self.shards if sh.alive()]
+            for sh in self.shards:
+                if len(sh.contexts) < self.contexts_per_browser:
+                    if sh._close_task:
+                        sh._close_task.cancel()
+                        sh._close_task = None
+                    return sh
+            shard = Shard(self)
+            await shard.start()
+            self.shards.append(shard)
+            self.log(f"shared browser {shard.id} started "
+                     f"({len(self.shards)} browsers)")
+            return shard
+
+    def _maybe_close_shard(self, shard):
+        """Close a shard that has no contexts left, after a grace period
+        (a warm-pool shard is kept while the pool needs it)."""
+        if shard.contexts or not shard.alive():
+            return
+        if shard._close_task and not shard._close_task.done():
+            return
+
+        async def _close_later():
+            try:
+                await asyncio.sleep(30)
+                if not shard.contexts and shard.alive():
+                    # keep one warm browser while pool is enabled
+                    if self.browser_on and self.pool_target > 0 and                             self.browser_count() <= 1:
+                        return
+                    self.shards = [sh for sh in self.shards
+                                   if sh is not shard]
+                    await shard.stop()
+                    self.log(f"shared browser {shard.id} closed (idle)")
+            except asyncio.CancelledError:
+                pass
+        try:
+            shard._close_task = asyncio.create_task(_close_later())
+        except RuntimeError:
+            pass
 
     @property
     def pool_target(self):
@@ -1260,6 +1470,9 @@ class SessionManager:
         for s in self.pool:
             await s.stop()
         self.pool = []
+        for sh in list(self.shards):
+            await sh.stop()
+        self.shards = []
         await self._notify_slots()
 
     async def start_browser(self):
@@ -1279,6 +1492,21 @@ class SessionManager:
 
     async def watchdog_once(self):
         recovered = []
+        # crashed shared browsers: their sessions are gone, replace shard
+        for sh in list(self.shards):
+            if not sh.alive():
+                self.shards.remove(sh)
+                lost = [s.id for s in sh.contexts]
+                for s in list(sh.contexts):
+                    s._closed = True
+                    self.sessions.pop(s.id, None)
+                    if s in self.pool:
+                        self.pool.remove(s)
+                sh.contexts.clear()
+                recovered.append(
+                    f"shared browser {sh.id} crashed, "
+                    f"{len(lost)} session(s) lost")
+                await self._notify_slots()
         # dead active sessions
         for sid, s in list(self.sessions.items()):
             if not s.alive():
@@ -1597,6 +1825,9 @@ def make_api(store, manager):
             "pool": manager.pool_ready(),
             "pool_target": manager.pool_target,
             "queue": manager.queue_length(),
+            "browsers": manager.browser_count(),
+            "contexts": manager.context_count(),
+            "contexts_per_browser": manager.contexts_per_browser,
             "queue_timeout": store.config.get("queue_timeout", 30),
             "ram_total_mb": mb(vm.total), "ram_free_mb": mb(vm.available),
             "maintenance": bool(store.config.get("maintenance")),
@@ -1866,6 +2097,9 @@ class Bot:
             f" (pool ready: {self.manager.pool_ready()}"
             f"/{self.manager.pool_target}, queue: "
             f"{self.manager.queue_length()})\n"
+            f"Browsers: {self.manager.browser_count()} shared Chromium, "
+            f"{self.manager.context_count()} contexts "
+            f"(max {self.manager.contexts_per_browser} per browser)\n"
             f"RAM: {mb(vm.available)} MB free of {mb(vm.total)} MB\n"
             f"CPU: {cpu}% ({psutil.cpu_count()} cores)\n"
             f"Local API: http://localhost:{self.store.config['api_port']}\n"
@@ -1912,12 +2146,17 @@ class Bot:
             f"Queue waiting now: {self.manager.queue_length()}",
             f"Low-RAM threshold: {cfg.get('low_ram_mb', 512)} MB free",
             f"Pool recycle age: {cfg.get('pool_max_age', 900)}s",
+            f"Contexts per browser (lite mode): "
+            f"{cfg.get('contexts_per_browser', 5)} "
+            f"(browsers now: {self.manager.browser_count()}, "
+            f"contexts: {self.manager.context_count()})",
         ]
         rows = [
             [btn("Set pool size", "set_pool"),
              btn("Set queue timeout", "set_queue")],
             [btn("Set low-RAM threshold", "set_lowram"),
-             btn("Back", "status")],
+             btn("Set contexts per browser", "set_contexts")],
+            [btn("Back", "status")],
         ]
         await self.tg.send(chat_id, "\n".join(lines), rows)
 
@@ -2181,6 +2420,15 @@ class Bot:
             store.save_config()
             await self.speed_menu(
                 chat_id, note=f"Low-RAM threshold set to {mbv:g} MB.")
+        elif kind == "set_contexts":
+            qty = int(text)
+            if qty < 1 or qty > 50:
+                raise ValueError("Contexts per browser must be 1-50.")
+            store.config["contexts_per_browser"] = qty
+            store.save_config()
+            await self.speed_menu(
+                chat_id, note=f"Contexts per browser set to {qty}. "
+                              "New sessions use the new cap.")
         elif kind == "usage_time":
             t = text.strip()
             parts = t.split(":")
@@ -2450,6 +2698,13 @@ class Bot:
                     chat_id, "Low-RAM threshold MB me bhejo, jaise 512. "
                              "Isse kam free RAM ho to purane idle "
                              "sessions band honge.")
+            elif data == "set_contexts":
+                self.awaiting = ("set_contexts", {})
+                await self.tg.send(
+                    chat_id,
+                    "Ek Chromium par kitne users (contexts) rakhu? "
+                    "Jaise 5. Zyada = kam RAM per user, lekin ek browser "
+                    "band ho to utne users ek saath girenge.")
             elif data == "logs":
                 await self.tg.send(
                     chat_id,
