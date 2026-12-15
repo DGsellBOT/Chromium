@@ -13,6 +13,15 @@ pkg install -y x11-repo
 echo "deb https://packages.termux.dev/apt/termux-x11 x11 main" \
   > "$PREFIX/etc/apt/sources.list.d/x11.list"
 rm -f "$PREFIX/etc/apt/sources.list.d/x11.sources"
+# Chromium dependencies live in the main repo; old/custom main mirrors
+# cannot satisfy them, so use the official main repo too.
+echo "deb https://packages.termux.dev/apt/termux-main stable main" \
+  > "$PREFIX/etc/apt/sources.list.d/main.list"
+rm -f "$PREFIX/etc/apt/sources.list.d/termux.sources" \
+      "$PREFIX/etc/apt/sources.list.d/main.sources"
+for f in "$PREFIX"/etc/apt/sources.list.d/adybag*.list; do
+  [ -e "$f" ] && mv "$f" "$f.bak"
+done
 mkdir -p "$PREFIX/etc/apt/trusted.gpg.d"
 curl -fsSL -o "$PREFIX/etc/apt/trusted.gpg.d/termux-autobuilds.gpg" \
   https://raw.githubusercontent.com/termux/termux-packages/master/packages/termux-keyring/termux-autobuilds.gpg || true
