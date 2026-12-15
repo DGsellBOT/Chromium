@@ -6,6 +6,10 @@ cd "$(dirname "$0")"
 DIR="$(pwd)"
 
 echo "== Browser Panel install =="
+IS_TERMUX=0
+case "${PREFIX:-}" in *com.termux*) IS_TERMUX=1;; esac
+if [ "$(uname -o 2>/dev/null)" = "Android" ]; then IS_TERMUX=1; fi
+if [ "$IS_TERMUX" = "1" ]; then echo "Termux detected."; fi
 
 # 1. Python + venv
 if ! command -v python3 >/dev/null; then
@@ -16,11 +20,22 @@ if [ ! -d venv ]; then
   python3 -m venv venv
 fi
 ./venv/bin/pip install --quiet --upgrade pip
-./venv/bin/pip install --quiet -r requirements.txt
+if [ "$IS_TERMUX" = "1" ]; then
+  ./venv/bin/pip install --quiet "aiohttp>=3.9"
+else
+  ./venv/bin/pip install --quiet -r requirements.txt
+fi
 echo "Python dependencies installed."
 
 # 2. chrome-headless-shell (Chrome for Testing)
-if [ ! -x chrome/chrome-headless-shell ]; then
+if [ "$IS_TERMUX" = "1" ]; then
+  if ! command -v chromium >/dev/null; then
+    echo "Chromium not found. Run: pkg install x11-repo && pkg install chromium"
+    echo "Then run install.sh again."
+    exit 1
+  fi
+  echo "Using Termux chromium: $(command -v chromium)"
+elif [ ! -x chrome/chrome-headless-shell ]; then
   echo "Downloading chrome-headless-shell ..."
   ARCH="$(uname -m)"
   case "$ARCH" in
@@ -65,7 +80,8 @@ if [ ! -f config.json ]; then
   "admin_id": ${ADMIN_ID},
   "api_port": ${API_PORT},
   "max_sessions": ${MAX_SESSIONS},
-  "pool_size": 2,
+  "pool_size": $([ "$IS_TERMUX" = "1" ] && echo 1 || echo 2),
+  "chrome_bin": "$([ "$IS_TERMUX" = "1" ] && command -v chromium || echo "")",
   "idle_timeout": 600,
   "maintenance": false,
   "public_url": "",

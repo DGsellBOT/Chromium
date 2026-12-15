@@ -26,7 +26,88 @@ import urllib.parse
 import uuid
 
 import aiohttp
-import psutil
+try:
+    import psutil
+except Exception:  # Termux/Android: psutil cannot build; use /proc fallback
+    class _Mem:
+        def __init__(self, total, available):
+            self.total = total
+            self.available = available
+
+    class _MemInfo:
+        def __init__(self, rss):
+            self.rss = rss
+
+    class _Proc:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def memory_info(self):
+            try:
+                with open(f"/proc/{self.pid}/status") as f:
+                    for line in f:
+                        if line.startswith("VmRSS:"):
+                            return _MemInfo(int(line.split()[1]) * 1024)
+            except Exception:
+                pass
+            return _MemInfo(0)
+
+        def children(self, recursive=True):
+            kids = []
+            try:
+                for name in os.listdir("/proc"):
+                    if not name.isdigit():
+                        continue
+                    try:
+                        with open(f"/proc/{name}/stat") as f:
+                            ppid = int(f.read().rsplit(")", 1)[1].split()[1])
+                        if ppid == self.pid:
+                            kids.append(_Proc(int(name)))
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+            if recursive:
+                out = list(kids)
+                for k in kids:
+                    out.extend(k.children(recursive=True))
+                return out
+            return kids
+
+        def cpu_percent(self, interval=0):
+            return 0.0
+
+    class _PsutilFallback:
+        Process = _Proc
+
+        @staticmethod
+        def virtual_memory():
+            total = available = 0
+            try:
+                with open("/proc/meminfo") as f:
+                    for line in f:
+                        if line.startswith("MemTotal:"):
+                            total = int(line.split()[1]) * 1024
+                        elif line.startswith("MemAvailable:"):
+                            available = int(line.split()[1]) * 1024
+            except Exception:
+                pass
+            return _Mem(total, available or total)
+
+        @staticmethod
+        def cpu_percent(interval=0):
+            try:
+                load = os.getloadavg()[0]
+                cores = os.cpu_count() or 1
+                return round(min(100.0, load / cores * 100), 1)
+            except Exception:
+                return 0.0
+
+        @staticmethod
+        def cpu_count():
+            return os.cpu_count() or 1
+
+    psutil = _PsutilFallback()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.environ.get("BP_CONFIG", os.path.join(BASE_DIR, "config.json"))
@@ -138,6 +219,9 @@ class Store:
             "usage_report_enabled": True,
         }
         self.config.update(load_json(CONFIG_PATH, {}))
+        if not self.config.get("chrome_bin"):
+            self.config["chrome_bin"] = os.path.join(
+                BASE_DIR, "chrome", "chrome-headless-shell")
         # environment overrides (used for testing / containers)
         if os.environ.get("BP_BOT_TOKEN"):
             self.config["bot_token"] = os.environ["BP_BOT_TOKEN"]
