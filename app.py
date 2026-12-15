@@ -2439,12 +2439,20 @@ class Bot:
                     parts.append(0)
                 sl, dl, ex = [p or None for p in parts[:3]]
             plain, rec = store.create_key(data["name"], sl, dl, ex)
+            base = (store.config.get("public_url")
+                    or f"http://localhost:{store.config['api_port']}")
             await self.tg.send(
                 chat_id,
-                f"API key created ({rec['name']}). Shown ONCE, save it now:\n"
-                f"{plain}\n"
+                f"🔑 API key created ({rec['name']}). Shown ONCE, save it now:\n\n"
+                f"Base URL:\n{base}\n\n"
+                f"API Key:\n{plain}\n\n"
                 f"Sessions limit: {sl or 'none'} · Daily: {dl or 'none'} · "
-                f"Expiry days: {ex or 'none'}")
+                f"Expiry days: {ex or 'none'}\n\n"
+                f"Browser banane ke liye:\n"
+                f"POST {base}/sessions\n"
+                f"Header: X-API-Key: {plain}\n"
+                f"Body: {{}}  (khali)\n"
+                f"Jawab me ws_url milega — wahi browser hai.")
             await self.show_panel(chat_id)
         elif kind == "cookie_save_name":
             session = manager.sessions.get(data.get("session_id") or "")
