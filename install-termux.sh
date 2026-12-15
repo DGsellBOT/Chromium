@@ -8,7 +8,7 @@ echo "== Browser Panel (Termux) =="
 # 1. Packages
 pkg update -y || true
 pkg install -y git python curl
-pkg install -y x11-repo tur-repo
+pkg install -y x11-repo
 pkg update -y || true
 if ! pkg install -y chromium; then
   echo
