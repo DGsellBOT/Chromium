@@ -13,7 +13,9 @@ pkg install -y x11-repo
 echo "deb https://packages.termux.dev/apt/termux-x11 x11 main" \
   > "$PREFIX/etc/apt/sources.list.d/x11.list"
 rm -f "$PREFIX/etc/apt/sources.list.d/x11.sources"
-pkg install -y termux-keyring >/dev/null 2>&1 || true
+mkdir -p "$PREFIX/etc/apt/trusted.gpg.d"
+curl -fsSL -o "$PREFIX/etc/apt/trusted.gpg.d/termux-autobuilds.gpg" \
+  https://raw.githubusercontent.com/termux/termux-packages/master/packages/termux-keyring/termux-autobuilds.gpg || true
 pkg update -y || true
 if ! pkg install -y chromium; then
   echo
