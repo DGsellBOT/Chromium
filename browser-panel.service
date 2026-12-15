@@ -1,0 +1,15 @@
+[Unit]
+Description=Browser Panel (self-hosted Chromium + admin Telegram bot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+WorkingDirectory=__DIR__
+ExecStart=__DIR__/venv/bin/python __DIR__/app.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
