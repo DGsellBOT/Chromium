@@ -37,25 +37,24 @@ pkg upgrade -y || true
 # before asking for chromium, or dpkg fails the same way again.
 apt-get install -f -y || true
 dpkg --configure -a || true
-if ! pkg install -y chromium; then
-  # One repair-and-retry pass before giving up.
-  apt-get install -f -y || true
-  dpkg --configure -a || true
-  pkg install -y chromium || {
+# Force the libraries that were mismatched on this phone (ffmpeg/libglslang
+# need a newer libc++; old openssl lacked libssl.so.4).
+apt-get install -y --only-upgrade libc++ openssl libglslang ffmpeg pipewire || true
+pkg install -y chromium || true
+apt-get install -f -y || true
+dpkg --configure -a || true
+# pipewire/ffmpeg configure can still fail on some phones while the
+# chromium binary itself works fine; that is enough for the panel.
+if chromium-browser --version >/dev/null 2>&1; then
+  echo "Chromium OK: $(chromium-browser --version)"
+elif chromium --version >/dev/null 2>&1; then
+  echo "Chromium OK: $(chromium --version)"
+else
   echo
-  echo "Chromium package nahi mila. Ye jaankari bhejo:"
+  echo "Chromium chala nahi. Ye jaankari bhejo:"
   uname -m
+  chromium-browser --version || true
   apt-cache search chromium || true
-  ls "$PREFIX/etc/apt/sources.list.d/" 2>/dev/null || true
-  exit 1
-  }
-fi
-if false; then
-  echo
-  echo "Chromium package nahi mila. Ye jaankari bhejo:"
-  uname -m
-  apt-cache search chromium || true
-  ls "$PREFIX/etc/apt/sources.list.d/" 2>/dev/null || true
   exit 1
 fi
 echo "Packages ready."
