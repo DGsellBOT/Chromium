@@ -1786,7 +1786,11 @@ async def start_cloudflared(store, tunnel_token):
     binary = await ensure_cloudflared_binary()
     _cloudflared_proc = await asyncio.create_subprocess_exec(
         binary, "tunnel", "run", "--token", tunnel_token,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    await asyncio.sleep(4)
+    if _cloudflared_proc.returncode is not None:
+        err = (await _cloudflared_proc.stderr.read()).decode(errors="ignore")
+        raise RuntimeError("cloudflared start nahi hua: " + err.strip()[-300:])
 
 
 def stop_cloudflared():
