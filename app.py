@@ -1765,9 +1765,23 @@ _cloudflared_proc = None
 
 
 async def ensure_cloudflared_binary():
+    found = shutil.which("cloudflared")
+    if found:
+        return found
     path = os.path.join(BASE_DIR, "cloudflared")
     if os.path.exists(path):
         return path
+    if os.environ.get("TERMUX_VERSION") or "com.termux" in os.environ.get("PREFIX", ""):
+        # Termux par Linux binary nahi chalta, package wala chahiye
+        proc = await asyncio.create_subprocess_exec(
+            "pkg", "install", "-y", "cloudflared",
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        await proc.wait()
+        found = shutil.which("cloudflared")
+        if found:
+            return found
+        raise RuntimeError("Termux me cloudflared install nahi hua, "
+                           "khud chalao: pkg install cloudflared")
     arch = "amd64" if os.uname().machine in ("x86_64", "AMD64") else "arm64"
     url = ("https://github.com/cloudflare/cloudflared/releases/latest/"
            f"download/cloudflared-linux-{arch}")
