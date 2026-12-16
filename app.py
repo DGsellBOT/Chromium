@@ -583,7 +583,7 @@ async def fetch_provider_proxies(base_url, api_key, http=None):
     if not base.startswith("http"):
         base = "https://" + base
     own = http is None
-    http = http or aiohttp.ClientSession()
+    http = http or aiohttp.ClientSession(trust_env=True)
     tried = []
     paths = ["/proxies", "/api/proxies", "/list", ""]
     header_sets = [{"X-API-Key": api_key},
@@ -795,7 +795,7 @@ class Shard:
         self.proc = await asyncio.create_subprocess_exec(
             *args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.time() + 20
-        async with aiohttp.ClientSession() as http:
+        async with aiohttp.ClientSession(trust_env=True) as http:
             while time.time() < deadline:
                 if self.proc.returncode is not None:
                     raise RuntimeError("Chrome exited during startup.")
@@ -960,7 +960,7 @@ class Session:
             self.target_id = tgt["targetId"]
             # find this target's page websocket
             deadline = time.time() + 10
-            async with aiohttp.ClientSession() as http:
+            async with aiohttp.ClientSession(trust_env=True) as http:
                 while time.time() < deadline:
                     async with http.get(
                             f"http://127.0.0.1:{self.shard.port}/json/list",
@@ -1482,7 +1482,7 @@ class SessionManager:
 
     async def _ping_session(self, s):
         try:
-            async with aiohttp.ClientSession() as http:
+            async with aiohttp.ClientSession(trust_env=True) as http:
                 async with http.get(
                         f"http://127.0.0.1:{s.port}/json/version",
                         timeout=aiohttp.ClientTimeout(total=2)) as r:
@@ -1694,7 +1694,7 @@ async def cloudflare_connect(store, token, account_id, hostname,
     Zone > DNS > Edit (for the hostname's zone).
     """
     own_http = http is None
-    http = http or aiohttp.ClientSession()
+    http = http or aiohttp.ClientSession(trust_env=True)
     port = int(store.config["api_port"])
     try:
         tunnel = await cf_request(
@@ -1741,7 +1741,7 @@ async def cloudflare_disconnect(store, http=None):
     cf = store.config.get("cloudflare") or {}
     if cf.get("token"):
         own_http = http is None
-        http = http or aiohttp.ClientSession()
+        http = http or aiohttp.ClientSession(trust_env=True)
         try:
             if cf.get("zone_id") and cf.get("record_id"):
                 await cf_request(
@@ -1771,7 +1771,7 @@ async def ensure_cloudflared_binary():
     arch = "amd64" if os.uname().machine in ("x86_64", "AMD64") else "arm64"
     url = ("https://github.com/cloudflare/cloudflared/releases/latest/"
            f"download/cloudflared-linux-{arch}")
-    async with aiohttp.ClientSession() as http:
+    async with aiohttp.ClientSession(trust_env=True) as http:
         async with http.get(url, timeout=aiohttp.ClientTimeout(total=180)) as r:
             data = await r.read()
     with open(path, "wb") as f:
@@ -1931,7 +1931,7 @@ def make_api(store, manager):
         s.last_used = now()
         ws_server = web.WebSocketResponse(max_msg_size=64 * 1024 * 1024)
         await ws_server.prepare(request)
-        async with aiohttp.ClientSession() as http:
+        async with aiohttp.ClientSession(trust_env=True) as http:
             async with http.ws_connect(s.page_ws,
                                        max_msg_size=64 * 1024 * 1024) as upstream:
                 async def pump(src, dst):
